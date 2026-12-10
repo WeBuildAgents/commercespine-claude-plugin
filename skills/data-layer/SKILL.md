@@ -1,5 +1,5 @@
 ---
-description: Query the Commerce Spine Data Layer (read-only Amazon ads + retail GraphQL API) to answer questions about the user's account, product/ASIN, campaign, keyword, search-term, product-target, and advertised-product performance — impressions, clicks, spend, sales, ACOS/ROAS and other KPIs — plus current FBA/merchant inventory levels, stock coverage and restock recommendations, Seller Central listings, Brand Analytics search data, and product costs. Use whenever the user asks for Amazon advertising, sales, inventory, or listing data, metrics, rankings, or trends from their Commerce Spine account.
+description: Use for Amazon advertising, sales, inventory, or listing data from Commerce Spine, including PPC reviews, rankings, trends, ASINs, campaigns, keywords, and search terms. Query the read-only Data Layer with explicit account scope. Start with aggregated metrics and a single bounded page, then drill into specific items as needed.
 ---
 
 # Commerce Spine Data Layer
@@ -7,6 +7,22 @@ description: Query the Commerce Spine Data Layer (read-only Amazon ads + retail 
 Answer the user's Amazon performance questions by running **read-only** GraphQL
 queries against the Commerce Spine Data Layer with the `commercespine-gql` command. Only
 queries are allowed — never mutations or subscriptions.
+
+## Start with a summary
+
+- Choose the account, date range, and level of detail the question needs. For a
+  PPC review, start with account performance, then rank campaigns or advertised
+  products over the period. For an ASIN question, filter `advertisedProductPerformance`
+  by `product` first and use the relevant campaign IDs for the keyword or
+  search-term drill-down.
+- Aggregate in the API with `groupBy` and select only the metrics needed. For
+  rankings, group at the requested level and order by the relevant aggregate
+  before limiting the first page. Break out dates only for a time trend. For a
+  named keyword list, filter with `where.keywordText.in` and group by `keywordText`
+  to get one subtotal per keyword.
+- Read the first page by default and reuse results already fetched for the
+  question. A cursor is an option for retrieving more rows. Each page creates
+  another warehouse query and can rescan the same data.
 
 ## The schema is discovered, not memorized
 
@@ -56,8 +72,10 @@ server-side), and do not assume the entity list from a previous session.
    returns `null` for name/label fields.
 
 4. **Resolve accounts.** Run `amazonAccounts` to get account `id`s and
-   marketplaces, and pass the relevant `id`s as `accountIds`. If the user clearly
-   means "everything," omit `accountIds` (defaults to the full token scope).
+   marketplaces when they are not already known. Pass the relevant `id`s as
+   explicit `accountIds`, including the intended set for multi-account reviews.
+   Use the full token scope only when the task explicitly covers every authorized
+   account. Omitted or empty `accountIds` can expand the query to that full scope.
 
    **`inventory` and `listing` require a specific `accountIds`.** They are wide
    L1 snapshots with no date range to bound them, so an unscoped query scans
@@ -69,17 +87,19 @@ server-side), and do not assume the entity list from a previous session.
    `dateRange { from, to }` (`YYYY-MM-DD`); snapshot entities (`inventory`,
    `listing`) **reject** it. §6a of [`reference.md`](reference.md) says which is
    which — note the catalog reports a `dateField` even for snapshots, so it
-   cannot answer this for you. If the user is vague, pick a sensible window
-   (e.g. last 30 days) and say which you used. Check `dataFreshness` when you
-   need the latest available date, or when using an entity for the first time —
-   `latestReportDate: null` means no data in scope.
+   cannot answer this for you. Use the range requested. For a routine PPC review
+   without a date range, use a 14-day window ending on the latest available
+   report date. Add the preceding 14 days when comparing periods. State the dates.
+   Check `dataFreshness` when you need the latest available date or are using an
+   entity for the first time. `latestReportDate: null` means no data in scope.
 
 6. **Build the query** from the catalog output plus
    [`reference.md`](reference.md): select only the fields you need, add `where`
-   filters (filterable fields only), `groupBy` / `orderBy`, and `pagination`
-   (`first` ≤ 500). Add `derived { acos roas ctr cpc cvr cpm aov }` for ad KPIs
-   rather than computing them yourself. Prefer GraphQL variables over string
-   interpolation and pass them with `--variables`.
+   filters supported by the entity, then `groupBy` / `orderBy`. Start with
+   `pagination.first` of 50 or fewer for rankings or detail lists, and size a
+   bounded aggregate series to the rows needed. Select only the derived KPIs the
+   question uses, such as `derived { acos roas }`. Prefer GraphQL variables over
+   string interpolation and pass them with `--variables`.
 
 7. **Run it:**
 
@@ -89,13 +109,19 @@ server-side), and do not assume the entity list from a previous session.
 
    or pipe the query on stdin: `echo '<gql>' | commercespine-gql`.
 
-8. **Paginate** when needed: request `pageInfo { hasNextPage endCursor }`, then
-   pass `pagination.after = endCursor` until `hasNextPage` is false or you have
-   enough. Cap the number of pages and tell the user if results were truncated.
+8. **Review coverage before requesting more.** Use `queryInfo.bytesProcessed`
+   as a signal for the L2 rows query. If the first page answers the question,
+   stop. If more detail is needed, narrow the filters or regroup first. When the
+   task specifically needs more raw rows, set a page or row limit before using
+   `pagination.after`. For a complete, large dataset, use an export if available
+   or agree on a bounded retrieval with the user. See §3 of
+   [`reference.md`](reference.md).
 
 9. **Present** results as concise tables/summaries. `Decimal` values come back as
-   strings — treat them as numbers when formatting. Use `totals` for the
-   aggregate line.
+   strings. State the account, dates, and any top-N or partial coverage. Use
+   grouped rows for subtotals. Request `totals` once for the filtered scope only
+   when the user needs a grand total beyond the returned groups. In L2 it can run
+   a separate warehouse query.
 
    **A missing row is not proof the thing does not exist.** Rows exist only for
    entities that were active or emitted metrics in the window you asked for, so
@@ -133,7 +159,8 @@ Full worked example (catalog → fields → query) is §7 of
 - Read-only only: never write `mutation`/`subscription` — `commercespine-gql` refuses
   them anyway.
 - Never print or ask the user for the raw token.
-- Keep `pagination.first` ≤ 500 and select only the fields you need (queries are
-  billed by bytes processed — see `queryInfo.bytesProcessed`).
+- Keep `pagination.first` ≤ 500. Page size controls the number of returned rows.
+  Account scope, date range, filters, and selected columns affect what the
+  warehouse may need to read.
 - Don't pull the full catalog with `fields` for every entity (~50 KB) when one
   `dataAsset` call will do.

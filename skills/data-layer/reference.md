@@ -65,8 +65,9 @@ commercespine-gql --query '{ amazonAccounts { id storeName marketplaceName count
 marketplaceRegion, storeName, accountType, countryCode, currencyCode, isActive!,
 connectedAdsApi!, connectedSellerCentral!`
 
-Pass the `id` values as `input.accountIds`. Omit `accountIds` to use the full
-token scope.
+Pass the relevant `id` values as `input.accountIds`. For a multi-account
+question, pass the intended set explicitly. An omitted or empty list can widen
+the query to all accounts in the token's scope.
 
 ### `_health`
 
@@ -130,9 +131,9 @@ Every entity takes one `input` argument and returns the same four-part result.
 
 | Field | Type | Notes |
 |---|---|---|
-| `accountIds` | `[String!]` | Optional. Omit for the full token scope. |
+| `accountIds` | `[String!]` | Pass the target account IDs. Omitting the list can use the full token scope. |
 | `dateRange` | `DateRangeInput!` | `{ from: Date!, to: Date! }`, `YYYY-MM-DD`. **Required on time-series entities, rejected on snapshot entities** — see §6a. |
-| `where` | `<Entity>Where` | Only `filterable` fields. |
+| `where` | `<Entity>Where` | Use the verified inputs in §6d. L2 applies these filters before `groupBy`, so an `adSpend` threshold applies to source rows before their spend is summed. |
 | `groupBy` | `[String!]` | Only `groupable` fields. Not accepted on snapshot entities. |
 | `orderBy` | `[OrderByInput!]` | `{ field: String!, direction: ASC \| DESC }`, only `sortable` fields. |
 | `pagination` | `PaginationInput` | `{ first: Int, after: Cursor }`. `first` default 100, **max 500**. |
@@ -142,16 +143,28 @@ Every entity takes one `input` argument and returns the same four-part result.
 ```graphql
 {
   rows: [<Entity>Row!]!   # detail rows
-  totals: <Entity>Row     # aggregate line across the whole result (nullable)
+  totals: <Entity>Row     # grand total across the filtered scope (nullable)
   pageInfo: PageInfo!     # { hasNextPage, endCursor, hasPreviousPage, startCursor }
   queryInfo: QueryInfo!   # { requestId, returnedRows, dateFrom, dateTo, effectiveAccountIds,
                           #   sourceAsset, bytesProcessed, layer, generatedAt, maximumBytesBilled }
 }
 ```
 
-Paginate by requesting `pageInfo { hasNextPage endCursor }` and passing
-`pagination.after = endCursor` until `hasNextPage` is false. Cap your page count
-and say so if you truncate.
+For summaries and rankings, start with one grouped query and a first page of
+50 rows or fewer. Use a larger first page only when a known, bounded result
+needs it. Group by the requested entity to rank totals over the period. Add a
+date or extra dimension only when the question needs that breakdown.
+
+`hasNextPage` tells you that more rows exist. Each subsequent page is a new
+warehouse query, and BigQuery may scan the same data again even when `first` is
+small. Prefer a narrower query or a subtotal when the first page is insufficient.
+If the task needs more raw rows, set a row or page limit before using
+`pagination.after = endCursor`. Report coverage when you stop at that limit.
+
+Grouped rows are subtotals. When a grand total is needed, select `totals` once
+for that scope. In L2, selecting it can run an extra warehouse query, including
+on later pages. `queryInfo.bytesProcessed` reports processing for the L2 rows
+query, so use it as a scan indicator and account for any separate totals query.
 
 ---
 
@@ -206,10 +219,10 @@ not permission to pass a date range.
 On a snapshot entity, constrain the snapshot with
 `where: { reportDate: { gte: "..." } }` instead.
 
-If you meet an entity not listed here: `layer: L1` with a `sellercentral_*_report`
-table means snapshot; `layer: L2` with a `*_summary` table means time-series.
-Confirm cheaply by sending the query with `pagination: { first: 1 }` — a wrong
-envelope fails immediately and costs nothing.
+For an entity outside this list, `layer: L1` with a `sellercentral_*_report`
+table indicates a snapshot, and `layer: L2` with a `*_summary` table indicates a
+time series. Scope any data probe to the needed account, dates, and fields.
+A one-row page can still scan the scoped data.
 
 ### 6b. Derived metrics — not in the catalog
 
@@ -279,7 +292,7 @@ query is rejected at execution:
 
 | Filter | Error | Workaround |
 |---|---|---|
-| `campaignPerformance.campaignId` (`eq` and `in`) | `No matching signature for operator = for argument types: INT64, STRING` | Filter client-side on returned rows, or use `campaignType` / `status`. |
+| `campaignPerformance.campaignId` (`eq` and `in`) | `No matching signature for operator = for argument types: INT64, STRING` | Use `campaignType` or `status` when relevant, and resolve IDs within a bounded set of rows. |
 | `inventory.price`, `inventory.businessPrice`, `listing.price` | `No matching signature for operator >= for argument types: NUMERIC, STRING` | Filter client-side. Passing a number instead fails earlier at `String cannot represent a non string value`. |
 
 `Decimal` filters on the L2 analytics entities (`adSpend`, `adRevenue`) work
@@ -336,7 +349,7 @@ you may for the L2 analytics entities.
 
 ## 7. Worked example: catalog → query
 
-Question: *"top campaigns by spend last 30 days, with ACOS."*
+Question: *"Top campaigns by total spend for August 1–30, with ACOS."*
 
 1. `dataCatalog { entity description layer }` → `campaignPerformance` is
    "Daily campaign-level advertising performance", `L2`.
@@ -344,36 +357,34 @@ Question: *"top campaigns by spend last 30 days, with ACOS."*
    is `groupable`; `campaignName` is sortable but **not** groupable; `adSpend`
    is `Decimal`, `aggregatable`, `sortable`.
 3. `L2` ⇒ time-series ⇒ `dateRange` required, `derived` available (§6a, §6b).
-4. Check `where` keys against §6d — `adSpend` is filterable, `dailyBudget` is
-   not (despite the catalog flag).
-5. Decide on `groupBy`. The question wants campaign **names**, and
-   `campaignName` nulls out under `groupBy` (§2) — so roll up the date range
-   without `groupBy` and let `orderBy` + `first` do the work:
+4. Group by `campaignId` to sum the whole period per campaign. Order by total
+   spend and return the first 25 rows. If the user needs names, resolve labels
+   for the returned IDs from available context or a narrow lookup.
 
 ```bash
 commercespine-gql \
   --query 'query($input: CampaignPerformanceInput!) {
     campaignPerformance(input: $input) {
-      rows { campaignId campaignName campaignType adSpend adRevenue adOrders derived { acos roas } }
-      totals { adSpend adRevenue }
-      pageInfo { hasNextPage endCursor }
+      rows { campaignId adSpend adRevenue derived { acos } }
       queryInfo { returnedRows dateFrom dateTo bytesProcessed }
     }
   }' \
   --variables '{
     "input": {
       "accountIds": ["<ACCOUNT_ID>"],
-      "dateRange": { "from": "2026-07-27", "to": "2026-08-26" },
-      "where": { "adSpend": { "gte": "100.00" } },
+      "dateRange": { "from": "2026-08-01", "to": "2026-08-30" },
+      "groupBy": ["campaignId"],
       "orderBy": [{ "field": "adSpend", "direction": "DESC" }],
       "pagination": { "first": 25 }
     }
   }'
 ```
 
-If you do need one row per campaign across the whole window, add
-`"groupBy": ["campaignId"]` and accept `campaignName: null` — then map ids to
-names with a second, ungrouped query.
+To follow up on a few of those campaigns, query `keywordPerformance` with
+`where.campaignId.in` set to those IDs. Use `groupBy: ["keywordText", "matchType"]`
+for a spend-ranked keyword summary. For a fixed watchlist, combine the campaign
+scope with `where.keywordText.in` and group by `keywordText` to get one subtotal
+per keyword across the selected campaigns.
 
 Snapshot equivalent — low-stock SKUs, no `dateRange`, no `groupBy`:
 
@@ -409,7 +420,7 @@ commercespine-gql \
 | `Field "x" is not defined by type "<X>Where"` | `x` is not actually filterable — the catalog's `filterable` flag over-reports. Use §6d. |
 | `One or more filters are invalid for this query.` | A bad `orderBy` field, a `Decimal` passed as a number, or `dataAsset` called with a catalog `id` instead of an entity name. |
 | `One or more groupBy fields are invalid for this query.` | A `groupBy` field is not `groupable` (labels never are). |
-| `No matching signature for operator = for argument types: INT64, STRING` | The `campaignId` filter bug (§6d). Filter client-side. |
+| `No matching signature for operator = for argument types: INT64, STRING` | See §6d for affected filters and bounded alternatives. |
 | Rows come back with `null` labels | `groupBy` is set and the field is not groupable (§2). Not an error — drop `groupBy` or resolve names separately. |
 | `Field "dateRange" is not defined by type "<X>Input"` | Snapshot entity — drop `dateRange`, use `where.reportDate` (§6a). |
 | `Cannot query field "x" on type "<X>Row"` | Field name wrong or belongs to another entity. Re-run `dataAsset`; remember `derived` and nested groups are absent from the catalog. |
