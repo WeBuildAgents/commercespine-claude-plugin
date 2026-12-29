@@ -33,8 +33,9 @@ func (e *AuthError) Error() string { return e.msg }
 
 // RequestError is any other failure (network, malformed response, GraphQL errors).
 type RequestError struct {
-	msg     string
-	Details any
+	msg          string
+	Details      any
+	CapacityCode string
 }
 
 func (e *RequestError) Error() string { return e.msg }
@@ -61,15 +62,16 @@ func assertReadOnly(query string) error {
 }
 
 type gqlError struct {
-	Message    string `json:"message"`
-	Extensions struct {
-		Code string `json:"code"`
-	} `json:"extensions"`
+	Message    string         `json:"message"`
+	Extensions capacityReason `json:"extensions"`
 }
 
 type gqlResponse struct {
-	Data   json.RawMessage `json:"data"`
-	Errors []gqlError      `json:"errors"`
+	capacityReason
+	Error      json.RawMessage `json:"error"`
+	Extensions json.RawMessage `json:"extensions"`
+	Data       json.RawMessage `json:"data"`
+	Errors     []gqlError      `json:"errors"`
 }
 
 // authMessageRe is a fallback for servers that don't set extensions.code.
@@ -101,7 +103,7 @@ func joinMessages(errs []gqlError) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
-// Execute runs a read-only GraphQL operation and returns the raw `data` value.
+// Execute runs a read-only GraphQL operation and preserves capacity notices.
 func Execute(query string, variables map[string]any) (json.RawMessage, error) {
 	if err := assertReadOnly(query); err != nil {
 		return nil, err
@@ -141,18 +143,31 @@ func Execute(query string, variables map[string]any) (json.RawMessage, error) {
 	}
 	defer res.Body.Close()
 
-	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
+	if res.StatusCode == http.StatusUnauthorized {
 		return nil, &AuthError{msg: "Commerce Spine rejected the stored token (unauthenticated). " +
 			"Run /commercespine:login to sign in again."}
 	}
 
-	body, err := io.ReadAll(res.Body)
+	var reader io.Reader = res.Body
+	if res.StatusCode == http.StatusForbidden {
+		reader = io.LimitReader(reader, 1<<20)
+	}
+	body, err := io.ReadAll(reader)
 	if err != nil {
 		return nil, &RequestError{msg: "Could not read the Commerce Spine API response: " + err.Error()}
 	}
 
 	var parsed gqlResponse
-	if err := json.Unmarshal(body, &parsed); err != nil {
+	err = json.Unmarshal(body, &parsed)
+	if err == nil {
+		if failure := parsed.capacityError(); failure != nil {
+			return nil, failure
+		}
+	}
+	if res.StatusCode == http.StatusForbidden {
+		return nil, &AuthError{msg: "Commerce Spine rejected the stored token. Run /commercespine:login to sign in again."}
+	}
+	if err != nil {
 		snippet := string(body)
 		if len(snippet) > 500 {
 			snippet = snippet[:500]
@@ -175,5 +190,5 @@ func Execute(query string, variables map[string]any) (json.RawMessage, error) {
 		}
 	}
 
-	return parsed.Data, nil
+	return parsed.result()
 }

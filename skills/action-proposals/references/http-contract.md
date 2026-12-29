@@ -224,6 +224,8 @@ Body `{ "reason": "<optional>" }`.
 | 400 | `VALIDATION_ERROR` | Shape, unpublished key, bulk rules, or PATCH of `provider_batch`. Read `details.reason`; fix the body; do not loop. |
 | 401 | `UNAUTHENTICATED` | no token, or a Console JWT on `/action/v1` |
 | 403 | `ACTION_LAYER_DISABLED` / `FORBIDDEN_SCOPE` / `FORBIDDEN_ACCOUNT_SCOPE` | org plan gate, missing capability, or account not on the token — stop |
+| 403 | `ACCOUNT_CAPACITY_BLOCKED` | Stop, report usage and the plan limit, and link to [Billing](https://console.commercespine.com/settings/billing). Keep the current login. |
+| 409 | `ACCOUNT_CAPACITY_PENDING` / `ACCOUNT_SLOT_LIMIT_REACHED` / `SELECTION_REQUIRED` | Stop and explain the pending check, slot limit or required selection. |
 | 404 | `NOT_FOUND` | unknown `proposalId` in this org |
 | 409 | `TARGET_BUSY` | another PENDING/QUEUED/RUNNING proposal on the same target; on bulk, **any** of N. Wait or use that proposal — no partial insert |
 | 409 | `STALE_PRECONDITION` / `CONFLICT` | expected value moved, or wrong status — re-read current values / GET first |

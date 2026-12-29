@@ -176,6 +176,11 @@ func Run(args []string) int {
 			fmt.Fprintf(os.Stderr, "The token was saved but Commerce Spine rejected it: %v\n", err)
 			return 2
 		}
+		var requestErr *graphql.RequestError
+		if errors.As(err, &requestErr) && requestErr.CapacityCode != "" {
+			fmt.Fprintln(os.Stderr, requestErr)
+			return 1
+		}
 		fmt.Fprintf(os.Stderr, "The token was saved but could not be verified: %v\n", err)
 		fmt.Fprintln(os.Stderr, "This is usually a network problem — signing in again will not help.")
 		return 1

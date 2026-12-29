@@ -26,10 +26,12 @@ a machine-readable form.
 ## Recovering from auth failures
 
 Commerce Spine commands exit with **code 2** on authentication problems: no token
-stored, or a token the API rejected — either an HTTP 401/403, or an HTTP 200
+stored, or a token the API rejected — HTTP 401, an authentication-related 403, or HTTP 200
 carrying a GraphQL error whose `extensions.code` is `UNAUTHENTICATED`. Any other
 failure exits 1, so treat exit 2 as the authoritative signal to re-authenticate.
-When you see it:
+A plan refusal such as `ACCOUNT_CAPACITY_BLOCKED` exits 1. Keep the session and show the reason and the [Billing link](https://console.commercespine.com/settings/billing).
+
+For exit 2 follow these steps.
 
 1. Tell the user their Commerce Spine session needs to be (re)established.
 2. Instruct them to run `/commercespine:login`.
