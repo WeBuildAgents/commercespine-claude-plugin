@@ -1,5 +1,13 @@
 # Commerce Spine Data Layer — query contract
 
+## Account capacity
+
+A refusal with `ACCOUNT_CAPACITY_BLOCKED` identifies a plan limit. Show the affected account, the ASIN or campaign usage and limit when present, and the [Billing page](https://console.commercespine.com/settings/billing). Treat partial counts as lower bounds. Stop the operation and keep the session. Never retry a denied action, reconnect, or change the plan automatically.
+
+Successful calls can include `capacityWarnings` with a grace deadline. Return the data and explain the warning. If `capacityFiltered` is present, tell the user which accounts were omitted so totals are understood in context.
+
+The CLI returns plain query data by default. When there are notices, use `data` for the original result and `extensions` for notices. A commercial refusal exits 1, even if the response was HTTP 403 or a GraphQL error in HTTP 200.
+
 **Entity and field lists are NOT in this file.** They live in the API's own
 catalog and are fetched at query time, so they are never stale. This file
 documents the parts the catalog cannot express: the query envelope, the filter

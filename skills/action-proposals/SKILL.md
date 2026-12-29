@@ -137,6 +137,14 @@ Reject is not cancel. Cancel (`POST .../cancel`, author or `MANAGE_PENDING`) is
 for withdrawing your own pending proposal — use it only if the user asks to
 withdraw.
 
+## Account capacity
+
+A refusal with `ACCOUNT_CAPACITY_BLOCKED` identifies a plan limit. Show the affected account, the ASIN or campaign usage and limit when present, and the [Billing page](https://console.commercespine.com/settings/billing). Treat partial counts as lower bounds. Stop the operation and keep the session. Never retry a denied action, reconnect, or change the plan automatically.
+
+Successful calls can include `capacityWarnings` with a grace deadline. Return the data and explain the warning. If `capacityFiltered` is present, tell the user which accounts were omitted so totals are understood in context.
+
+Read notices from Action response `meta`. For a pending check, direct the user to Accounts. Report slot and selection requirements separately from plan usage.
+
 ## Stop when
 
 - the catalog skill refused the key, or ids are unresolved;

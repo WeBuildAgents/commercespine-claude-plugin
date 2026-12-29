@@ -1,0 +1,85 @@
+{
+  "blocked": {
+    "data": null,
+    "errors": [
+      {
+        "message": "This account exceeds the active ASIN or campaign limit. Review your plan to restore access.",
+        "extensions": {
+          "code": "ACCOUNT_CAPACITY_BLOCKED",
+          "details": {
+            "accountId": "synthetic",
+            "planId": "test-plan",
+            "measuredAt": "2025-01-02T00:00:00.000Z",
+            "upgradeUrl": "/settings/billing",
+            "exceeded": [
+              {
+                "dimension": "ASINS",
+                "used": 250,
+                "limit": 200,
+                "coverage": "COMPLETE"
+              }
+            ],
+            "accountIds": [
+              "synthetic"
+            ],
+            "salesAvailable": false
+          },
+          "requestId": "synthetic-request"
+        }
+      }
+    ]
+  },
+  "flat": {
+    "code": "ACCOUNT_CAPACITY_BLOCKED",
+    "message": "This account exceeds the active ASIN or campaign limit. Review your plan to restore access.",
+    "details": {
+      "accountId": "synthetic",
+      "planId": "test-plan",
+      "measuredAt": "2025-01-02T00:00:00.000Z",
+      "upgradeUrl": "/settings/billing",
+      "exceeded": [
+        {
+          "dimension": "ASINS",
+          "used": 250,
+          "limit": 200,
+          "coverage": "COMPLETE"
+        }
+      ],
+      "accountIds": [
+        "synthetic"
+      ],
+      "salesAvailable": false
+    },
+    "requestId": "synthetic-request"
+  },
+  "grace": {
+    "data": {
+      "accountBriefing": {
+        "accountId": "synthetic"
+      }
+    },
+    "extensions": {
+      "capacityWarnings": [
+        {
+          "accountId": "synthetic",
+          "planId": "test-plan",
+          "measuredAt": "2025-01-02T00:00:00.000Z",
+          "upgradeUrl": "/settings/billing",
+          "exceeded": [
+            {
+              "dimension": "ASINS",
+              "used": 208,
+              "limit": 200,
+              "coverage": "COMPLETE"
+            }
+          ],
+          "accountIds": [
+            "synthetic"
+          ],
+          "salesAvailable": false,
+          "graceUntil": "2025-01-12T00:00:00.000Z"
+        }
+      ]
+    }
+  }
+}
